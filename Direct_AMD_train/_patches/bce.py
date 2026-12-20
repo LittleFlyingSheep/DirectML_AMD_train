@@ -61,3 +61,21 @@ def patch_bce() -> None:
         return _orig_forward(self, input, target)
 
     torch.nn.BCEWithLogitsLoss.forward = mark(forward)
+
+    # torchvision's focal loss calls the functional entry directly.
+    orig_bce = F.binary_cross_entropy_with_logits
+
+    def functional(input, target, weight=None, size_average=None, reduce=None,
+                   reduction="mean", pos_weight=None):
+        if (torch.is_tensor(input) and input.device.type == "privateuseone"
+                and torch.is_tensor(target) and target.device == input.device
+                and input.shape == target.shape and input.dtype == target.dtype == torch.float32
+                and not target.requires_grad and weight is None and pos_weight is None
+                and size_average is None and reduce is None and reduction in ("none", "mean", "sum")):
+            loss = _BCEWithLogitsOnGpu.apply(input, target)
+            if reduction == "none":
+                return loss
+            return loss.mean() if reduction == "mean" else loss.sum()
+        return orig_bce(input, target, weight, size_average, reduce, reduction, pos_weight)
+
+    F.binary_cross_entropy_with_logits = mark(functional)

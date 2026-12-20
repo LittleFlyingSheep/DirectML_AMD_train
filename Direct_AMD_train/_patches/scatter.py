@@ -51,3 +51,23 @@ def patch_scatter() -> None:
         return self
 
     torch.Tensor.scatter_add_ = mark(scatter_add_)
+
+
+def patch_one_hot() -> None:
+    """DirectML scatter rejects the partial last dimension used by one_hot."""
+    from functools import wraps
+    import torch
+    from ._once import already_patched, mark
+
+    original = torch.nn.functional.one_hot
+    if already_patched(original):
+        return
+
+    @wraps(original)
+    def one_hot(tensor, num_classes=-1):
+        if isinstance(tensor, torch.Tensor) and tensor.device.type == "privateuseone":
+            # Use CPU for the integer labels, including PyTorch's range checks.
+            return original(tensor.cpu(), num_classes).to(tensor.device)
+        return original(tensor, num_classes)
+
+    torch.nn.functional.one_hot = mark(one_hot)

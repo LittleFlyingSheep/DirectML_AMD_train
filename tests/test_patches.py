@@ -610,3 +610,119 @@ def test_nonempty_sub_unchanged():
         out = x - y
         ref = x.cpu() - y.cpu()
         assert float((out.cpu() - ref).abs().max()) < 1e-5
+
+
+@pytest.mark.parametrize("rows,cols", [(5, 3), (80, 13), (4, 4), (0, 2)])
+def test_cdist_pairwise_l1(rows, cols):
+    x, y = torch.randn(rows, 2), torch.randn(cols, 2)
+    if rows:
+        x[0] = y[0]  # zero subgradient for equal coordinates
+
+    def run(device):
+        a = x.to(device).requires_grad_()
+        b = y.to(device).requires_grad_()
+        distances = torch.cdist(a, b, p=1)
+        assert distances.device == a.device
+        if not rows:
+            return (distances.cpu(),)
+        weights = torch.linspace(-1, 1, rows * cols).reshape(rows, cols).to(device)
+        (distances * weights).sum().backward()
+        return distances.detach().cpu(), _gs(a), _gs(b)
+
+    for actual, expected in zip(run(DML), run("cpu")):
+        torch.testing.assert_close(actual, expected, atol=2e-5, rtol=2e-5)
+
+
+@pytest.mark.parametrize("dtype", ["bool", "int32", "int64"])
+def test_left_mask_times_float_gradient(dtype):
+    mask = torch.tensor([0, 1, 1, 0], dtype=getattr(torch, dtype))
+    x = torch.randn(2, 4, device="cpu").to(DML).requires_grad_()
+    actual = mask.to(DML) * x
+    torch.testing.assert_close(actual.cpu(), mask * x.detach().cpu())
+    actual.sum().backward()
+    torch.testing.assert_close(_gs(x), mask.float().expand(2, 4))
+
+
+def test_one_hot_labels():
+    labels = torch.tensor([[1, 0, 1], [0, 1, 1]])
+    for classes in (-1, 2, 4):
+        result = torch.nn.functional.one_hot(labels.to(DML), classes)
+        assert result.device.type == "privateuseone"
+        torch.testing.assert_close(result.cpu(), torch.nn.functional.one_hot(labels, classes))
+    with pytest.raises(RuntimeError):
+        torch.nn.functional.one_hot(labels.to(DML), 1)
+
+
+@pytest.mark.parametrize("dim,keep", [(-1, True), (1, False), (0, True)])
+def test_max_dim_backward(dim, keep):
+    x = torch.tensor([[[2., 2., 1.], [0., 4., 3.]], [[1., 0., 7.], [5., 0., 1.]]])
+    a, b = x.requires_grad_(), x.detach().to(DML).requires_grad_()
+    expected = torch.max(a, dim, keep)
+    actual = b.max(dim=dim, keepdim=keep) if keep else torch.max(b, dim)
+    torch.testing.assert_close(actual.values.cpu(), expected.values)
+    torch.testing.assert_close(actual.indices.cpu(), expected.indices)
+    expected.values.square().sum().backward()
+    actual.values.square().sum().backward()
+    torch.testing.assert_close(_gs(b), _gs(a))
+
+@pytest.mark.parametrize("width,grad_input", [(2818, False), (5378, False), (256, True)])
+def test_layer_norm_training(width, grad_input):
+    x = torch.randn(2, 5, width)
+    w, b, g = torch.randn(width), torch.randn(width), torch.randn_like(x)
+
+    def run(device):
+        a = x.to(device).requires_grad_(grad_input)
+        weight = w.to(device).requires_grad_()
+        bias = b.to(device).requires_grad_()
+        out = torch.nn.functional.layer_norm(a, (width,), weight, bias)
+        out.backward(g.to(device))
+        result = [out.detach().cpu(), _gs(weight), _gs(bias)]
+        if grad_input:
+            result.append(_gs(a))
+        return result
+
+    for actual, expected in zip(run(DML), run("cpu")):
+        torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
+
+@pytest.mark.parametrize("sizes", [(1, 10, 4, 1), (2, 3, 2, 2)])
+def test_repeat_4d_backward(sizes):
+    x = torch.randn(4, 1, 1, 32, requires_grad=True)
+    y = x.detach().to(DML).requires_grad_()
+    cpu, gpu = x.repeat(sizes), y.repeat(*sizes)
+    torch.testing.assert_close(cpu, gpu.cpu())
+    grad = torch.randn_like(cpu)
+    cpu.backward(grad)
+    gpu.backward(grad.to(DML))
+    torch.testing.assert_close(_gs(x), _gs(y), atol=2e-5, rtol=1e-5)
+
+def test_adamw_first_moment_and_bce():
+    x = torch.linspace(-5., 5., 24).reshape(2, 3, 4)
+    target = (x < 0).float()
+
+    def run(device):
+        z = x.to(device).clone().requires_grad_()
+        opt = torch.optim.AdamW([z], lr=.01, foreach=False)
+        for _ in range(3):
+            opt.zero_grad()
+            loss = torch.nn.functional.binary_cross_entropy_with_logits(
+                z, target.to(device), reduction="none").sum()
+            loss.backward()
+            opt.step()
+        return loss.detach().cpu(), _gs(z), z.detach().cpu(), opt.state[z]["exp_avg"].cpu()
+
+    for actual, expected in zip(run(DML), run("cpu")):
+        torch.testing.assert_close(actual, expected, atol=1e-5, rtol=1e-5)
+
+
+def test_conv3d_video_gradient():
+    inputs = [torch.randn(2, 3, 5, 9, 9), torch.randn(4, 3, 3, 3, 3), torch.randn(4)]
+
+    def run(device):
+        x, w, b = [t.to(device).detach().requires_grad_() for t in inputs]
+        out = torch.nn.functional.conv3d(x, w, b, stride=(1, 2, 2), padding=1)
+        assert out.device == x.device
+        out.mean().backward()
+        return out.detach().cpu(), _gs(x), _gs(w), _gs(b)
+
+    for actual, expected in zip(run(DML), run("cpu")):
+        torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)

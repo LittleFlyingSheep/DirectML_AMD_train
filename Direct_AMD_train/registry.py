@@ -106,7 +106,7 @@ _PATCHES = (
         tasks=("*",),
     ),
     PatchInfo(
-        "patch_bce", "torch", ("torch.nn.BCEWithLogitsLoss",),
+        "patch_bce", "torch", ("torch.nn.BCEWithLogitsLoss", "F.binary_cross_entropy_with_logits"),
         "内部 log_sigmoid_forward 不支持，回落 CPU；反向梯度搬不回显卡，"
         "分类分支梯度直接是 0",
         "用 softplus 公式自己实现，整段留在显卡上算",
@@ -118,6 +118,48 @@ _PATCHES = (
         "CPU 回落且回归分支的梯度比 CPU 大 3.5 倍",
         "改写成 elementwise 形式",
         tasks=("detect", "segment", "pose", "obb"),
+    ),
+    PatchInfo(
+        "patch_one_hot", "torch", ("torch.nn.functional.one_hot",),
+        "DirectML 的 scatter 拒绝 one_hot 所需的部分维度写入",
+        "用 CPU 对整数标签做独热编码及范围检查，再传回原设备",
+        tasks=(),
+    ),
+    PatchInfo(
+        "patch_max_backward", "torch", ("torch.max", "Tensor.max"),
+        "沿单个维度求最大值时，原生反向 scatter 会拒绝部分维度",
+        "根据前向返回的索引广播梯度，保留并列最大值的索引语义",
+        tasks=(),
+    ),
+    PatchInfo(
+        "patch_layer_norm", "torch", ("torch.nn.functional.layer_norm",),
+        "DirectML 训练中部分输入维度的 LayerNorm 反向计算图编译失败",
+        "浮点单轴归一化训练使用可微的均值和方差计算",
+        tasks=(),
+    ),
+    PatchInfo(
+        "patch_repeat", "torch", ("Tensor.repeat",),
+        "四维张量重复后反向传播的中间张量超过 DirectML 维度上限",
+        "沿重复轴逐次还原并求和，不产生八维中间张量",
+        tasks=(),
+    ),
+    PatchInfo(
+        "patch_lerp", "torch", ("Tensor.lerp_",),
+        "AdamW 一阶矩更新的标量插值回落 CPU",
+        "对连续 FP32 缓冲区用设备端差值和乘加更新",
+        tasks=(),
+    ),
+    PatchInfo(
+        "patch_conv3d", "torch", ("F.conv3d", "torch.conv3d"),
+        "部分 DirectML 版本将五维视频输入传给仅支持四维输入的卷积内核",
+        "仅遇到对应的维度错误时在 CPU 执行卷积并将结果传回原设备",
+        tasks=(),
+    ),
+    PatchInfo(
+        "patch_cdist", "torch", ("torch.cdist",),
+        "DirectML 的 L1 距离在两个点集长度不同时可能报维度错误",
+        "小型点集显式展开点对并沿特征维求和，大型点集用 CPU 控制内存开销",
+        tasks=(),
     ),
     PatchInfo(
         "patch_slot_assign", "torch",

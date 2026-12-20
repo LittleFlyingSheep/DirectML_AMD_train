@@ -41,6 +41,12 @@ def patch_bool_ops() -> None:
         orig = getattr(torch.Tensor, name)
 
         def fn(self, *args, **kw):
+            if (name == "mul" and args and isinstance(args[0], torch.Tensor)
+                    and self.device.type == "privateuseone" and self.device == args[0].device
+                    and not self.is_floating_point() and not self.is_complex()
+                    and args[0].is_floating_point()):
+                # DML chooses the left mask's dtype and breaks autograd.
+                return orig(self.to(args[0].dtype), *args, **kw)
             if args:
                 args = (_cast(self, args[0]),) + args[1:]
             return orig(self, *args, **kw)

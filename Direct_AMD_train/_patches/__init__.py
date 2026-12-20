@@ -31,6 +31,12 @@ from .addmv import patch_addmv
 from .bool_ops import patch_bool_ops
 from .bce import patch_bce
 from .cat import patch_cat
+from .conv3d import patch_conv3d
+from .lerp import patch_lerp
+from .repeat import patch_repeat
+from .layer_norm import patch_layer_norm
+from .max_backward import patch_max_backward
+from .cdist import patch_cdist
 from .device import patch_device
 from .empty_ops import patch_empty_ops
 from .flat_index import patch_flat_index
@@ -39,7 +45,7 @@ from .inference_mode import patch_inference_mode
 from .loss_on_cpu import patch_loss_on_cpu
 from .memory import patch_memory, patch_ultralytics_memory
 from .probiou import patch_probiou
-from .scatter import patch_scatter
+from .scatter import patch_one_hot, patch_scatter
 from .slot_assign import patch_slot_assign
 from .sort import patch_sort
 from .unique import patch_unique
@@ -51,10 +57,17 @@ __all__ = [
     "patch_unique",
     "patch_sort",
     "patch_scatter",
+    "patch_one_hot",
     "patch_bool_ops",
     "patch_memory",
     "patch_ultralytics_memory",
     "patch_cat",
+    "patch_conv3d",
+    "patch_lerp",
+    "patch_repeat",
+    "patch_layer_norm",
+    "patch_max_backward",
+    "patch_cdist",
     "patch_gather",
     "patch_bce",
     "patch_addmv",
@@ -71,9 +84,16 @@ _TORCH_LAYER = (
     patch_unique,
     patch_sort,
     patch_scatter,
+    patch_one_hot,
     patch_bool_ops,
     patch_memory,
     patch_cat,
+    patch_conv3d,
+    patch_lerp,
+    patch_repeat,
+    patch_layer_norm,
+    patch_max_backward,
+    patch_cdist,
     patch_gather,
     patch_bce,
     patch_addmv,

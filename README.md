@@ -507,3 +507,14 @@ python -m Direct_AMD_train probe
 
 许可证：MIT。
 
+
+## 视频时刻检索与 Transformer 训练
+
+在 Radeon Pro VII 上使用 `enable(framework="torch")` 可以启用以下兼容处理，调用方式与上文的纯 PyTorch 示例相同。
+
+* 对二维 FP32 点集的 L1 距离、小型独热标签、布尔或整型左掩码乘法修正后端行为。独热编码和超出临时张量预算的距离计算使用 CPU。
+* 针对沿单轴求最大值、四维重复以及 FP32 单轴 LayerNorm 的反向传播提供替代实现。保留最大值索引的语义。
+* 对无权重的函数式 BCE 和 AdamW 的连续 FP32 一阶矩更新减少 CPU 回落。
+* 遇到五维卷积错误地要求四维输入时，单个卷积使用可求导的 CPU 回退。该处理不保证视频网络的所有算子均受支持。
+
+执行 `python -m pytest tests/test_patches.py` 验证数值与梯度。完整测试还需要安装项目的 train 和 test 可选依赖。
