@@ -168,6 +168,22 @@ def patch_slot_assign() -> None:
         """用 index_put_ 实现标量槽位赋值（index_put_ 的反向不会错位）。"""
         if self.device.type != "privateuseone":
             return _orig_setitem(self, index, value)
+        # DML 的多维视图可能丢失行偏移。即使不计算梯度，
+        # padded[i, :n] = spans 也可能只写入第 0 行。直接传入两维索引。
+        if (isinstance(index, tuple) and len(index) == 2
+                and type(index[0]) is int and isinstance(index[1], slice)
+                and self.dim() >= 3 and not self._is_view()
+                and torch.is_tensor(value) and index[1].step in (None, 1)):
+            row, cols = index
+            if row < 0:
+                row += self.size(0)
+            start, stop, _ = cols.indices(self.size(1))
+            shape = (stop - start,) + tuple(self.shape[2:])
+            if 0 <= row < self.size(0) and stop > start and value.shape == shape:
+                i = torch.full((stop - start,), row, dtype=torch.long, device=self.device)
+                j = torch.arange(start, stop, dtype=torch.long, device=self.device)
+                self.index_put_((i, j), value.to(device=self.device, dtype=self.dtype))
+                return None
         if type(index) is not int:  # bool 也是 int 的子类，type() 精确判断
             return _orig_setitem(self, index, value)
         if self._is_view() or self.dim() == 0:

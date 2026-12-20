@@ -726,3 +726,31 @@ def test_conv3d_video_gradient():
 
     for actual, expected in zip(run(DML), run("cpu")):
         torch.testing.assert_close(actual, expected, atol=1e-4, rtol=1e-4)
+
+
+@pytest.mark.parametrize("grad", [False, True])
+def test_variable_length_row_slice(grad):
+    """A nonzero batch row must keep its offset, with and without autograd."""
+    import torch
+
+    def calculate(device):
+        x = torch.zeros(8, 10, 2, device=device, requires_grad=grad)
+        y = x.clone()
+        values = []
+        for i in range(8):
+            n = i % 3 + 1
+            v = torch.full((n, 2), float(i + 1), device=device, dtype=torch.float32,
+                           requires_grad=grad)
+            values.append(v)
+            if i == 7:
+                y[-1, 2:2+n] = v
+            else:
+                y[i, :n] = v
+        result = [y.detach().cpu()]
+        if grad:
+            (y * y + y).sum().backward()
+            result += [x.grad.cpu()] + [v.grad.cpu() for v in values]
+        return result
+
+    for actual, expected in zip(calculate(DML), calculate("cpu")):
+        torch.testing.assert_close(actual, expected, atol=0, rtol=0)
