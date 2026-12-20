@@ -134,7 +134,7 @@ _PATCHES = (
     PatchInfo(
         "patch_layer_norm", "torch", ("torch.nn.functional.layer_norm",),
         "DirectML 训练中部分输入维度的 LayerNorm 反向计算图编译失败",
-        "浮点单轴归一化训练使用可微的均值和方差计算",
+        "连续 FP32 单轴训练优先复用原生归一化统计量，显式计算梯度，其他支持形状保留分解路径",
         tasks=(),
     ),
     PatchInfo(

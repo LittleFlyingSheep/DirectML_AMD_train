@@ -1,5 +1,7 @@
 # Direct_AMD_Train
 
+[训练算子开发手册和本机基准](TRAINING_OPS.md) 收录 NVIDIA、AMD 和 DirectML 官方资料，介绍 LayerNorm 和可选 PackedAdamW 的适用范围、数值检查与复测方法。
+
 **让 PyTorch 在 AMD 显卡（DirectX 12）上真正训得起来 —— Windows 上的「ROCm 替身」。**
 
 Windows 上没有 ROCm 的 AMD 卡（GCN5 / Vega 20 / gfx906 这类），PyTorch 能吃到的
