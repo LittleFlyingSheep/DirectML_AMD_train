@@ -168,6 +168,25 @@ def patch_slot_assign() -> None:
         """用 index_put_ 实现标量槽位赋值（index_put_ 的反向不会错位）。"""
         if self.device.type != "privateuseone":
             return _orig_setitem(self, index, value)
+        # Writing through a 2-D row slice can silently use row zero's offset.
+        # Use both coordinates explicitly for scalar FP32 label masks.
+        if (self.ndim == 2 and self.dtype == torch.float32 and not self._is_view()
+                and not self.requires_grad and type(value) in (int, float, bool)
+                and isinstance(index, tuple) and len(index) == 2
+                and type(index[0]) is int and isinstance(index[1], slice)
+                and index[1].step in (None, 1)):
+            row, cols = index
+            if row < 0:
+                row += self.size(0)
+            if 0 <= row < self.size(0):
+                start, stop, _ = cols.indices(self.size(1))
+                if stop <= start:
+                    return None
+                i = torch.full((stop - start,), row, dtype=torch.long, device=self.device)
+                j = torch.arange(start, stop, dtype=torch.long, device=self.device)
+                v = torch.full((stop - start,), value, dtype=self.dtype, device=self.device)
+                self.index_put_((i, j), v)
+                return None
         # DML 的多维视图可能丢失行偏移。即使不计算梯度，
         # padded[i, :n] = spans 也可能只写入第 0 行。直接传入两维索引。
         if (isinstance(index, tuple) and len(index) == 2

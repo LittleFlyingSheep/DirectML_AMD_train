@@ -50,3 +50,28 @@ python -m examples.benchmark_training_ops --rounds 10 --inner 6
 | AdamW，256 个参数张量 | 151.741 | 89.274 | 1.70× |
 
 LayerNorm 基准的原实现为此前的逐操作均值和方差归一化。AdamW 基准的对照为启用相同 torch 补丁的标准单张量实现。基准会检查前向、梯度、参数和动量，实际结果随设备、输入尺寸及并发任务变化。单算子数值不能直接折算为整项训练加速比。
+
+## 2026-12-26 批量 RBF 聚合与二维标量赋值
+
+参考 [NVIDIA CUDA 最佳实践](https://docs.nvidia.com/cuda/cuda-c-best-practices-guide/index.html#data-transfer-between-host-and-device)、[NVIDIA 矩阵乘法指南](https://docs.nvidia.com/deeplearning/performance/dl-performance-matrix-multiplication/index.html)、[AMD HIP 性能指南](https://rocm.docs.amd.com/projects/HIP/en/latest/how-to/performance_guidelines.html)和 [DirectML GEMM 说明](https://learn.microsoft.com/en-us/windows/win32/api/directml/ns-directml-dml_gemm_operator_desc)，本次优化减少中间张量及跨设备的小块读写。实测后端为 DirectML。
+
+```python
+from Direct_AMD_train.aggregation import rbf_em
+
+centers = rbf_em(centers, features, 5)  # [B, K, D], [B, T, D] -> [B, K, D]
+```
+
+该函数显式调用。对中心和特征做 L2 归一化后，利用平方范数与批量点积计算平方距离，保留两项平方范数以处理零向量。每次迭代沿中心维做 softmax，再沿时间维归一化，用未归一化的特征更新中心。归约顺序改变可能影响近似相等的排序分数。严格要求逐条预测相同的工作负载可在推理时保留原公式。
+
+运行 `python -m examples.benchmark_aggregation --rounds 10`。Radeon Pro VII、torch 2.4.1、torch-directml 0.2.5.dev240914、FP32、D=256、迭代五次，预热两轮后交替顺序取十轮中位数，包含结果读回。每对比较前向和所需梯度。
+
+| B × K × T | 工作量 | 广播实现 ms | 批量矩阵乘法 ms | 倍速 |
+| --- | --- | ---: | ---: | ---: |
+| 32 × 5 × 21 | 前向和反向 | 11.920 | 12.993 | 0.92× |
+| 32 × 30 × 75 | 前向和反向 | 44.354 | 15.291 | 2.90× |
+| 100 × 5 × 21 | 前向 | 6.221 | 5.688 | 1.09× |
+| 100 × 30 × 75 | 前向 | 81.761 | 6.586 | 12.41× |
+
+小规模输入可能变慢。32 × 30 × 75 的一次 FP32 距离计算可避免显式构建约 70.3 MiB 的四维差值张量，实际显存峰值还取决于自动微分与后端缓存。
+
+**二维标签写入修复**。启用 torch 补丁时，二维 FP32、无需梯度、非视图张量的 `mask[row, start:stop] = scalar` 会对单位步长区间使用双坐标 index_put_，避免 DirectML 丢失行偏移。测试覆盖空区间、负下标、负端点及同一张量连续写入。构造大量稀疏标签时也可在 CPU 一次性生成，再按批量传输。
